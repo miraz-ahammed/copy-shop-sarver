@@ -4,8 +4,7 @@ require('dotenv').config();
 const crypto = require('crypto');
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 
-// "querySrv ETIMEOUT" error ঠেকাতে Google/Cloudflare DNS ব্যবহার
-// (কানেক্ট হয়ে গেলে ইচ্ছে হলে এই দুই লাইন মুছে দিতে পারেন)
+
 const dns = require('node:dns');
 dns.setServers(['8.8.8.8', '1.1.1.1']);
 
@@ -13,11 +12,10 @@ const app = express();
 const port = process.env.PORT || 5000;
 const uri = process.env.MONGODB_URI;
 
-// Middleware
 app.use(cors());
 app.use(express.json());
 
-// Create a MongoClient with a MongoClientOptions object to set the Stable API version
+
 const client = new MongoClient(uri, {
   serverSelectionTimeoutMS: 10000,
   serverApi: {
@@ -27,7 +25,7 @@ const client = new MongoClient(uri, {
   }
 });
 
-// Collections (run() এ কানেক্ট হওয়ার পর সেট হয়)
+
 let productsCollection;
 let blogsCollection;
 let galleryCollection;
@@ -52,7 +50,7 @@ async function run() {
 }
 run();
 
-// ডাটাবেস তৈরি না হলে পরিষ্কার বার্তা দিন
+
 app.use((req, res, next) => {
   if (!productsCollection && req.path !== '/') {
     return res.status(503).json({ message: 'Database not connected yet, try again in a moment' });
@@ -65,9 +63,7 @@ app.get('/', (req, res) => {
   res.send('Server is running');
 });
 
-// ---------- Products (সবার জন্য, শুধু পড়া) ----------
 
-// সব প্রোডাক্ট (?category=hot বা ?category=cold দিয়ে ফিল্টার)
 app.get('/products', async (req, res) => {
   try {
     const filter = req.query.category ? { category: req.query.category } : {};
@@ -78,7 +74,6 @@ app.get('/products', async (req, res) => {
   }
 });
 
-// একটা প্রোডাক্ট
 app.get('/products/:id', async (req, res) => {
   try {
     if (!ObjectId.isValid(req.params.id)) {
@@ -92,7 +87,7 @@ app.get('/products/:id', async (req, res) => {
   }
 });
 
-// ---------- Blogs ----------
+
 
 app.get('/blogs', async (req, res) => {
   try {
@@ -103,7 +98,7 @@ app.get('/blogs', async (req, res) => {
   }
 });
 
-// ---------- Gallery ----------
+
 
 app.get('/gallery', async (req, res) => {
   try {
@@ -114,9 +109,7 @@ app.get('/gallery', async (req, res) => {
   }
 });
 
-// ---------- Contact ----------
 
-// Contact ফর্ম থেকে বার্তা সেভ
 app.post('/contact', async (req, res) => {
   try {
     const { name, email, message } = req.body;
@@ -135,9 +128,6 @@ app.post('/contact', async (req, res) => {
   }
 });
 
-// ---------- Orders ----------
-
-// নতুন অর্ডার। দাম ক্লায়েন্ট থেকে নেওয়া হয় না, ডাটাবেস থেকে হিসাব হয়।
 app.post('/orders', async (req, res) => {
   try {
     const { name, phone, address, note, items } = req.body;
@@ -148,7 +138,7 @@ app.post('/orders', async (req, res) => {
       return res.status(400).json({ message: 'Cart is empty' });
     }
 
-    // পেমেন্ট: cod অথবা bkash
+    
     const method = req.body.payment === 'bkash' ? 'bkash' : 'cod';
     let bkash = null;
     if (method === 'bkash') {
@@ -206,7 +196,7 @@ app.post('/orders', async (req, res) => {
   }
 });
 
-// ---------- Admin (ADMIN_KEY দিয়ে সুরক্ষিত) ----------
+
 
 function adminOnly(req, res, next) {
   const key = process.env.ADMIN_KEY;
@@ -219,17 +209,17 @@ function adminOnly(req, res, next) {
   next();
 }
 
-// অ্যাডমিন কী ঠিক আছে কিনা যাচাই
+
 app.get('/admin/ping', adminOnly, (req, res) => res.json({ ok: true }));
 
-// সব অর্ডার + হিসাব (কয়টা অর্ডার, মোট টাকা)
+
 app.get('/admin/orders', adminOnly, async (req, res) => {
   try {
     const all = await ordersCollection.find().sort({ createdAt: -1 }).toArray();
     const valid = all.filter((o) => o.status !== 'cancelled');
     const stats = {
       totalOrders: all.length,
-      totalSales: valid.reduce((sum, o) => sum + o.total, 0), // বাতিল অর্ডার বাদে
+      totalSales: valid.reduce((sum, o) => sum + o.total, 0),
       pending: all.filter((o) => o.status === 'pending').length,
       bkashToVerify: all.filter(
         (o) => o.payment === 'bkash' && o.paymentStatus === 'unverified' && o.status !== 'cancelled'
@@ -241,7 +231,7 @@ app.get('/admin/orders', adminOnly, async (req, res) => {
   }
 });
 
-// অর্ডারের স্ট্যাটাস বা পেমেন্ট যাচাই বদলানো
+
 app.patch('/admin/orders/:id', adminOnly, async (req, res) => {
   try {
     if (!ObjectId.isValid(req.params.id)) {
@@ -270,9 +260,7 @@ app.patch('/admin/orders/:id', adminOnly, async (req, res) => {
   }
 });
 
-// ---------- Admin: Products ----------
 
-// প্রোডাক্টের তথ্য যাচাই ও পরিষ্কার করা
 function cleanProduct(body) {
   const name = String(body.name || '').trim();
   const price = Number(body.price);
@@ -326,7 +314,7 @@ app.delete('/admin/products/:id', adminOnly, async (req, res) => {
   }
 });
 
-// শুধু একবার: নমুনা ডাটা বসানো (ডাটাবেস খালি থাকলে ব্রাউজারে /seed খুলুন)
+
 app.get('/seed', async (req, res) => {
   try {
     if ((await productsCollection.countDocuments()) > 0) {
