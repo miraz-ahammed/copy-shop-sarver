@@ -5,8 +5,9 @@ const crypto = require('crypto');
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 
 
+// Local-e DNS fix; Vercel-e dorkar nei
 const dns = require('node:dns');
-dns.setServers(['8.8.8.8', '1.1.1.1']);
+if (!process.env.VERCEL) dns.setServers(['8.8.8.8', '1.1.1.1']);
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -32,30 +33,41 @@ let galleryCollection;
 let contactsCollection;
 let ordersCollection;
 
-async function run() {
-  try {
-    await client.connect();
-    await client.db("admin").command({ ping: 1 });
-    console.log("Pinged your deployment. You successfully connected to MongoDB!");
+// Request ashar por connect hoy (Vercel serverless-er jonno). Fail korle porer request-e abar chesta hoy.
+let connecting;
+async function connectDb() {
+  if (productsCollection) return;
+  if (!connecting) {
+    connecting = (async () => {
+      await client.connect();
+      await client.db("admin").command({ ping: 1 });
+      console.log("Pinged your deployment. You successfully connected to MongoDB!");
 
-    const db = client.db("copy-shop");
-    productsCollection = db.collection("products");
-    blogsCollection = db.collection("blogs");
-    galleryCollection = db.collection("gallery");
-    contactsCollection = db.collection("contacts");
-    ordersCollection = db.collection("orders");
+      const db = client.db("copy-shop");
+      productsCollection = db.collection("products");
+      blogsCollection = db.collection("blogs");
+      galleryCollection = db.collection("gallery");
+      contactsCollection = db.collection("contacts");
+      ordersCollection = db.collection("orders");
+    })().catch((error) => {
+      connecting = null;
+      throw error;
+    });
+  }
+  return connecting;
+}
+
+
+app.use(async (req, res, next) => {
+  if (req.path === '/') return next();
+  try {
+    await connectDb();
+    next();
   } catch (error) {
     console.error("MongoDB connection error:", error);
+    // detail: kaj hoye gele ei line muche dio
+    res.status(503).json({ message: 'Database connection failed', detail: error.message });
   }
-}
-run();
-
-
-app.use((req, res, next) => {
-  if (!productsCollection && req.path !== '/') {
-    return res.status(503).json({ message: 'Database not connected yet, try again in a moment' });
-  }
-  next();
 });
 
 // Basic test route
@@ -138,7 +150,7 @@ app.post('/orders', async (req, res) => {
       return res.status(400).json({ message: 'Cart is empty' });
     }
 
-    
+
     const method = req.body.payment === 'bkash' ? 'bkash' : 'cod';
     let bkash = null;
     if (method === 'bkash') {
@@ -315,6 +327,7 @@ app.delete('/admin/products/:id', adminOnly, async (req, res) => {
 });
 
 
+// Dhyan dao: ei route-e kono password nei. Data bosha shesh hole muche dio.
 app.get('/seed', async (req, res) => {
   try {
     if ((await productsCollection.countDocuments()) > 0) {
@@ -337,6 +350,11 @@ app.get('/seed', async (req, res) => {
   }
 });
 
-app.listen(port, () => {
-  console.log(`Server is listening on port ${port}`);
-});
+// Local-e chalale listen, Vercel-e sudhu export
+if (!process.env.VERCEL) {
+  app.listen(port, () => {
+    console.log(`Server is listening on port ${port}`);
+  });
+}
+
+module.exports = app;
